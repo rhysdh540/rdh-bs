@@ -33,8 +33,11 @@ enum Cmd {
         difficulty: String,
         bsors: Vec<PathBuf>,
     },
-    /// Log in to BeatLeader and store the session in $RDH_BS_CONFIG_DIR (~/.config/rdh-bs)
+    /// Log in to BeatLeader (or `login signup` to create an account) and store the session in $RDH_BS_CONFIG_DIR (~/.config/rdh-bs)
+    #[command(args_conflicts_with_subcommands = true)]
     Login {
+        #[command(subcommand)]
+        sub: Option<LoginCmd>,
         username: Option<String>,
         password: Option<String>,
         #[arg(default_value = "login")]
@@ -65,6 +68,15 @@ enum Cmd {
     },
 }
 
+#[derive(Subcommand)]
+enum LoginCmd {
+    /// Create a new BeatLeader account (Quest mod signup flow)
+    Signup {
+        username: Option<String>,
+        password: Option<String>,
+    },
+}
+
 fn main() -> Result<()> {
     match Cli::parse().cmd {
         Cmd::ParseMap { map, diff } => parse_map_cmd(&map, &diff),
@@ -74,7 +86,28 @@ fn main() -> Result<()> {
             rescore(map.as_deref(), &inputs, out.as_deref())
         }
         Cmd::Parity { map, difficulty, bsors } => parity(&map, &difficulty, &bsors),
-        Cmd::Login { username, password, action } => {
+        Cmd::Login { sub: Some(LoginCmd::Signup { username, password }), .. } => {
+            let username = match username {
+                Some(u) => u,
+                None => prompt("BeatLeader username: ", false)?,
+            };
+            let password = match password {
+                Some(p) => p,
+                None => {
+                    let p1 = prompt("Password (min 8 chars): ", true)?;
+                    let p2 = prompt("Confirm password: ", true)?;
+                    anyhow::ensure!(p1 == p2, "passwords did not match");
+                    p1
+                }
+            };
+            let auth = BeatLeaderClient::default().signup(&username, &password)?;
+            println!(
+                "Signed up and logged in to BeatLeader as {} ({}); session in {:?}",
+                auth.name, auth.id, auth.cookie_file
+            );
+            Ok(())
+        }
+        Cmd::Login { sub: None, username, password, action } => {
             let username = match username {
                 Some(u) => u,
                 None => prompt("BeatLeader username: ", false)?,

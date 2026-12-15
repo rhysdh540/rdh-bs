@@ -38,6 +38,8 @@ pub enum BeatLeaderError {
     MissingCookies(PathBuf),
     #[error("replay upload failed: {0}")]
     UploadFailed(String),
+    #[error("invalid BeatLeader credentials: {0}")]
+    InvalidCredentials(String),
 }
 
 pub fn user_agent() -> String {
@@ -68,6 +70,7 @@ pub struct BeatLeaderAuth {
 #[derive(Debug, Clone)]
 pub struct BeatLeaderClient {
     config_dir: PathBuf,
+    api_url: String,
 }
 
 impl Default for BeatLeaderClient {
@@ -86,9 +89,17 @@ impl Default for BeatLeaderClient {
 
 impl BeatLeaderClient {
     pub fn new(config_dir: impl Into<PathBuf>) -> Self {
-        Self { config_dir: config_dir.into() }
+        Self::with_api_url(config_dir, BEATLEADER_API_URL)
     }
 
+    pub fn with_api_url(config_dir: impl Into<PathBuf>, api_url: impl Into<String>) -> Self {
+        let api_url = api_url.into().trim_end_matches('/').to_string();
+        Self { config_dir: config_dir.into(), api_url }
+    }
+
+    pub fn api_url(&self) -> &str {
+        &self.api_url
+    }
     pub fn config_dir(&self) -> &Path {
         &self.config_dir
     }
@@ -106,11 +117,39 @@ impl BeatLeaderClient {
     }
 
     pub fn login(&self, login: &str, password: &str, action: &str) -> Result<BeatLeaderAuth, BeatLeaderError> {
+        self.authenticate(login, password, action, true)
+    }
+
+    pub fn signup(&self, login: &str, password: &str) -> Result<BeatLeaderAuth, BeatLeaderError> {
+        let login = login.trim();
+        let password = password.trim();
+        if login.chars().filter(|c| *c != ' ').count() < 2 {
+            return Err(BeatLeaderError::InvalidCredentials(
+                "login must have at least 2 non-space characters".into(),
+            ));
+        }
+        if password.chars().filter(|c| *c != ' ').count() < 8 {
+            return Err(BeatLeaderError::InvalidCredentials(
+                "password must have at least 8 non-space characters".into(),
+            ));
+        }
+        self.authenticate(login, password, "signup", false)
+    }
+
+    fn authenticate(
+        &self,
+        login: &str,
+        password: &str,
+        action: &str,
+        reuse_cookies: bool,
+    ) -> Result<BeatLeaderAuth, BeatLeaderError> {
         let cookie_file = self.cookie_file();
         let agent = build_agent(None, &user_agent());
-        let _ = load_cookies(&agent, &cookie_file);
+        if reuse_cookies {
+            let _ = load_cookies(&agent, &cookie_file);
+        }
 
-        let url = format!("{BEATLEADER_API_URL}/signinoculus");
+        let url = format!("{}/signinoculus", self.api_url);
         let form = Form::new()
             .text("action", action)
             .text("login", login)
@@ -142,7 +181,7 @@ impl BeatLeaderClient {
         let url = if path_and_query.starts_with("http://") || path_and_query.starts_with("https://") {
             path_and_query.to_string()
         } else {
-            format!("{BEATLEADER_API_URL}/{}", path_and_query.trim_start_matches('/'))
+            format!("{}/{}", self.api_url, path_and_query.trim_start_matches('/'))
         };
         let agent = build_agent(Some(Duration::from_secs(30)), &user_agent());
         get_json(&agent, &url, true)
@@ -168,7 +207,7 @@ impl BeatLeaderClient {
         let mut last_err = String::new();
         for _ in 0..3 {
             match agent
-                .put(format!("{BEATLEADER_API_URL}/v2/replayoculus"))
+                .put(format!("{}/v2/replayoculus", self.api_url))
                 .header("X-BSSB", x_bssb_header())
                 .content_type("application/octet-stream")
                 .send(bytes)
@@ -194,7 +233,7 @@ impl BeatLeaderClient {
     }
 
     fn refresh_with_agent(&self, agent: &Agent, cookie_file: &Path) -> Result<BeatLeaderAuth, BeatLeaderError> {
-        let url = format!("{BEATLEADER_API_URL}/user/modinterface");
+        let url = format!("{}/user/modinterface", self.api_url);
         let json = get_json(agent, &url, true)?;
         let id = json["id"]
             .as_str()
@@ -207,7 +246,7 @@ impl BeatLeaderClient {
             cookie_file: cookie_file.to_path_buf(),
         };
         let _ = agent
-            .post(format!("{BEATLEADER_API_URL}/cookieRefresh"))
+            .post(format!("{}/cookieRefresh", self.api_url))
             .header("X-BSSB", x_bssb_header())
             .content_type("application/json")
             .send_empty();
