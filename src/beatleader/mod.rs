@@ -1,3 +1,6 @@
+pub mod pp;
+pub use pp::{pp, total_player_pp, LeaderboardRatings, ModifierRatingEntry, ModifierValues, PpBreakdown};
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::env;

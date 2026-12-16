@@ -66,6 +66,20 @@ enum Cmd {
         rdhr: PathBuf,
         out: PathBuf,
     },
+    /// Compute BeatLeader pp for a map hash + percentage/score (or a .bsor replay)
+    Pp {
+        /// BeatSaver/BeatLeader map hash, or path to a .bsor replay
+        target: String,
+        /// Accuracy percentage (0..=100), fraction (0..=1), or raw score (>100); omit when target is a .bsor
+        acc_or_score: Option<f64>,
+        /// Comma-separated modifiers (e.g. SF, FS, GN, DA)
+        #[arg(long, default_value = "")]
+        mods: String,
+        #[arg(long, default_value = "ExpertPlus")]
+        diff: String,
+        #[arg(long, default_value = "Standard")]
+        mode: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -134,6 +148,9 @@ fn main() -> Result<()> {
             replay.to_file(&out).with_context(|| format!("write {out:?}"))?;
             println!("decoded {} frames -> {:?}", replay.frames.len(), out);
             Ok(())
+        }
+        Cmd::Pp { target, acc_or_score, mods, diff, mode } => {
+            pp_cmd(&target, acc_or_score, &mods, &diff, &mode)
         }
     }
 }
@@ -387,6 +404,39 @@ fn encode_cmd(bsors: &[PathBuf], out: Option<&Path>, check: bool, compression_le
     println!(
         "encoded={ok} skipped={skipped} avg={avg_kb:.1}KB total={:.2}MB max_pos_err={worst_pos_mm:.4}mm max_rot_err={worst_rot_deg:.5}deg",
         total_bytes as f64 / (1024.0 * 1024.0)
+    );
+    Ok(())
+}
+
+fn pp_cmd(target: &str, acc_or_score: Option<f64>, mods: &str, diff: &str, mode: &str) -> Result<()> {
+    let client = BeatLeaderClient::default();
+    let path = Path::new(target);
+    let (ratings, acc, eff_mods) = if path.is_file() && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("bsor")) {
+        let replay = Replay::from_file(path).with_context(|| format!("read {path:?}"))?;
+        let d = if replay.info.difficulty.is_empty() { diff } else { replay.info.difficulty.as_str() };
+        let m = if replay.info.mode.is_empty() { mode } else { replay.info.mode.as_str() };
+        let ratings = client.fetch_leaderboard_ratings(&replay.info.hash, d, m)?;
+        let eff_mods = if mods.is_empty() { replay.info.modifiers.clone() } else { mods.to_string() };
+        let sim = score_replay(&replay)?;
+        let acc = sim.accuracy as f64;
+        (ratings, acc, eff_mods)
+    } else {
+        let val = acc_or_score.context("provide <percentage-or-score> when target is a map hash")?;
+        let ratings = client.fetch_leaderboard_ratings(target, diff, mode)?;
+        let acc = if val > 100.0 {
+            anyhow::ensure!(ratings.max_score > 0, "leaderboard has max_score=0; pass accuracy percentage instead");
+            val / ratings.max_score as f64
+        } else if val > 1.0 {
+            val / 100.0
+        } else {
+            val
+        };
+        (ratings, acc, mods.to_string())
+    };
+    let res = pp(acc, &ratings, &eff_mods);
+    println!(
+        "{} ({}/{}) acc={:.2}% mods={:?} -> total={:.2} pp (pass={:.2}, acc={:.2}, tech={:.2})",
+        ratings.hash, ratings.mode, ratings.difficulty, acc * 100.0, &eff_mods, res.total, res.pass, res.acc, res.tech
     );
     Ok(())
 }

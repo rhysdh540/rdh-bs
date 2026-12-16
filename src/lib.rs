@@ -35,7 +35,10 @@ pub use sim::scoring::{
     ScoreDefinition, ScoreResult, ScoredEvent, ScoredEventKind, ScoringError, SynthesizedEvents,
 };
 #[cfg(feature = "beatleader")]
-pub use beatleader::{BeatLeaderAuth, BeatLeaderClient, BeatLeaderError};
+pub use beatleader::{
+    pp, total_player_pp, BeatLeaderAuth, BeatLeaderClient, BeatLeaderError, LeaderboardRatings,
+    ModifierRatingEntry, ModifierValues, PpBreakdown,
+};
 #[cfg(feature = "codec")]
 pub use codec::{
     check_roundtrip, decode_replay, encode_file_to_path, encode_replay, CodecError,
